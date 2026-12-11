@@ -87,9 +87,10 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;f
   <h2>화면 유지</h2>
   <div class="row">
     <button id="wake">화면 안 꺼지게: 꺼짐</button>
+    <select id="wmode" aria-label="화면 유지 방식" style="width:auto"><option value="auto">방식: 자동</option><option value="lock">방식: Wake Lock만</option><option value="video">방식: 무음 영상만</option></select>
     <button id="blackBtn">검은 화면</button>
   </div>
-  <p class="s" style="margin-top:10px">검은 화면은 빠르게 두 번 탭하면 돌아와요. 화면을 끄고 켠 뒤 아래 기록을 보면 그동안 몇 문장을 읽었는지 나와요.</p>
+  <p class="s" style="margin-top:10px">자동은 Wake Lock을 먼저 쓰고, 저절로 풀리면 다시 요청하다가 10초 안에 두 번 풀리면 무음 영상 반복 재생으로 바꿔요. 검은 화면은 빠르게 두 번 탭하면 돌아와요. 화면을 끄고 켠 뒤 아래 기록을 보면 그동안 몇 문장을 읽었는지 나와요.</p>
 </section>
 
 <section class="card">
@@ -277,12 +278,53 @@ $('guest').onclick=()=>{if(!synth)return;interrupt(async()=>{
  log('손님 진행자 퇴장');
 })};
 
-/* 화면 유지 */
-let lock=null,wantLock=false;
-async function getLock(){try{lock=await navigator.wakeLock.request('screen');log('화면 유지 켜짐');lock.addEventListener('release',()=>log('화면 유지 풀림'))}catch(e){log('화면 유지 실패: '+e.message,1)}}
-$('wake').onclick=async()=>{if(!navigator.wakeLock){log('이 브라우저는 화면 유지를 못 해요',1);return}
- wantLock=!wantLock;$('wake').textContent='화면 안 꺼지게: '+(wantLock?'켜짐':'꺼짐');
- if(wantLock)await getLock();else{await lock?.release();lock=null}};
+/* 화면 유지: Wake Lock, 풀리면 다시 요청, 안 되면 무음 영상 */
+let lock=null,wantLock=false,lockMode='없음',drops=[];
+const vid=document.createElement('video');
+vid.src='data:video/mp4;base64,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aHJvbWFfbWU9MSB0cmVsbGlzPTEgOHg4ZGN0PTAgY3FtPTAgZGVhZHpvbmU9MjEsMTEgZmFzdF9wc2tpcD0xIGNocm9tYV9xcF9vZmZzZXQ9LTQgdGhyZWFkcz0xIGxvb2thaGVhZF90aHJlYWRzPTEgc2xpY2VkX3RocmVhZHM9MCBucj0wIGRlY2ltYXRlPTEgaW50ZXJsYWNlZD0wIGJsdXJheV9jb21wYXQ9MCBjb25zdHJhaW5lZF9pbnRyYT0wIGJmcmFtZXM9MCB3ZWlnaHRwPTAga2V5aW50PTI1MCBrZXlpbnRfbWluPTEgc2NlbmVjdXQ9NDAgaW50cmFfcmVmcmVzaD0wIHJjX2xvb2thaGVhZD00MCByYz1jcmYgbWJ0cmVlPTEgY3JmPTIzLjAgcWNvbXA9MC42MCBxcG1pbj0wIHFwbWF4PTY5IHFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MToxLjIwAIAAAAAPZYiEBfOf//8PRQABV5+AARggBwEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcAAAAHQZo4C+c6gAEYIAcBGCAHARggBwEYIAcBGCAHARggBwEYIAcBGCAH';
+vid.muted=true;vid.loop=true;vid.setAttribute('playsinline','');vid.setAttribute('muted','');
+vid.style.cssText='position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;left:0;bottom:0';
+document.body.appendChild(vid);
+vid.addEventListener('timeupdate',()=>{if(vid.currentTime>1.5)vid.currentTime=0.1});
+const wmode=$('wmode');wmode.value=store.get('gaga_wmode','auto');
+wmode.onchange=async()=>{store.set('gaga_wmode',wmode.value);log('유지 방식 바꿈: '+wmode.options[wmode.selectedIndex].text);if(wantLock){await stopKeep(true);await keep()}};
+function showWake(){$('wake').textContent='화면 안 꺼지게: '+(wantLock?'켜짐 · '+lockMode:'꺼짐')}
+async function useVideo(){
+ try{await vid.play();lockMode='무음 영상';log('화면 유지 켜짐 (방식: 무음 영상)')}
+ catch(e){lockMode='실패';log('무음 영상 재생 실패: '+e.message+' (버튼을 다시 눌러 주세요)',1)}
+ showWake();
+}
+async function useLock(){
+ if(!navigator.wakeLock){log('이 브라우저는 Wake Lock이 없어요',1);return false}
+ try{
+  lock=await navigator.wakeLock.request('screen');lockMode='Wake Lock';log('화면 유지 켜짐 (방식: Wake Lock)');showWake();
+  const mine=lock;
+  mine.addEventListener('release',()=>{
+   if(!wantLock||mine!==lock)return;
+   if(document.hidden){log('화면이 꺼지면서 Wake Lock 풀림 (돌아오면 다시 켬)');return}
+   const n=Date.now();drops=drops.filter(d=>n-d<10000);drops.push(n);
+   log('Wake Lock이 저절로 풀림 ('+drops.length+'번째)',1);
+   if(wmode.value==='auto'&&drops.length>=2){log('10초 안에 두 번 풀려서 무음 영상으로 바꿈',1);lock=null;useVideo()}
+   else setTimeout(()=>{if(wantLock&&!document.hidden)useLock()},300);
+  });
+  return true;
+ }catch(e){log('Wake Lock 요청 실패: '+e.message,1);return false}
+}
+async function keep(){
+ drops=[];
+ if(wmode.value==='video'){await useVideo();return}
+ const ok=await useLock();
+ if(!ok&&wmode.value==='auto'){log('Wake Lock이 안 돼서 무음 영상으로 바꿈');await useVideo()}
+}
+async function stopKeep(quiet){
+ const l=lock;lock=null;try{await l?.release()}catch(e){}
+ vid.pause();lockMode='없음';if(!quiet)log('화면 유지 끔 (직접 끔)');showWake();
+}
+$('wake').onclick=async()=>{wantLock=!wantLock;if(wantLock)await keep();else await stopKeep()};
+setInterval(()=>{if(!wantLock||document.hidden)return;
+ if(lockMode==='Wake Lock'&&(!lock||lock.released)){log('점검: Wake Lock이 꺼져 있어서 다시 요청',1);useLock()}
+ if(lockMode==='무음 영상'&&vid.paused){log('점검: 무음 영상이 멈춰 있어서 다시 재생',1);useVideo()}
+},10000);
 let taps=0,tapT=0;
 $('blackBtn').onclick=()=>{$('black').style.display='flex';log('검은 화면 켬')};
 $('black').addEventListener('pointerdown',()=>{const n=Date.now();taps=n-tapT<400?taps+1:1;tapT=n;if(taps>=2){$('black').style.display='none';log('검은 화면 끔')}});
@@ -295,7 +337,7 @@ document.addEventListener('visibilitychange',async()=>{
  if(document.hidden){hiddenSince=Date.now();hiddenLines=0;log('화면 꺼짐/다른 앱으로 감 (방송 '+(playing?'중':'멈춤')+')')}
  else{const s=Math.round((Date.now()-hiddenSince)/1000);
   log(`화면 돌아옴: ${s}초 동안 ${hiddenLines}문장 읽음, 지금 읽는 중 ${synth&&synth.speaking?'예':'아니요'}`,playing&&hiddenLines===0);
-  if(wantLock)await getLock();
+  if(wantLock){log('화면 돌아옴: 화면 유지 다시 켬');drops=[];if(lockMode==='무음 영상')await useVideo();else await keep()}
   if(playing&&synth&&!synth.speaking&&!synth.pending){log('방송이 멈춰 있어서 다시 시작');loop()}}
 });
 addEventListener('pagehide',()=>log('pagehide'));addEventListener('pageshow',e=>log('pageshow'+(e.persisted?' (저장된 페이지 복원)':'')));
